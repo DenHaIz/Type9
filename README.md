@@ -18,7 +18,7 @@
 - **Круговое меню:** зажмите `Alt+Q` (или любую клавишу/кнопку мыши), наведите на фразу, отпустите.
 - Сокращения (`здр` → «Здравствуйте, »), тёмная и светлая тема, интерфейс RU/EN, автообновление.
 
-Один файл без установки: скачайте и запустите, программа появится в трее. Настройки, словарь и фразы — в `%AppData%\Type9`.
+Один файл без установки: скачайте и запустите, программа появится в трее. Настройки, словарь и фразы — в `%AppData%\Type9`: чтобы перенести всё на другой ПК, закройте Type9 и скопируйте эту папку туда же на новом компьютере.
 
 ## English
 
@@ -29,7 +29,7 @@ Typing suggestions in any Windows text field (like T9) and a hotkey wheel of rea
 - **Phrase wheel:** hold `Alt+Q` (or any key/mouse button), point at a phrase, release.
 - Abbreviations (`ty` → "Thank you! "), dark and light themes, RU/EN interface, auto-update.
 
-A single file, no installation: download, run, and it appears in the tray. Settings, dictionary and phrases live in `%AppData%\Type9`.
+A single file, no installation: download, run, and it appears in the tray. Settings, dictionary and phrases live in `%AppData%\Type9`: to move everything to another PC, quit Type9 and copy this folder to the same place on the new computer.
 
 ---
 
