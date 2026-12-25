@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 using Type9.Core;
@@ -138,9 +138,18 @@ internal sealed class RadialMenuWindow : Window
         return new Win32.POINT(x, y);
     }
 
+    // Плавность для журнала (TYPE9_TRACE=1): сколько кадров и какие промежутки между ними
+    private readonly List<double> _frames = [];
+    private TimeSpan _lastFrame;
+
     private void OnFrame(object? sender, EventArgs e)
     {
         if (!IsOpen || _closing) return;
+        if (Log.Tracing && e is RenderingEventArgs { RenderingTime: var t } && t != _lastFrame)
+        {
+            if (_lastFrame != TimeSpan.Zero) _frames.Add((t - _lastFrame).TotalMilliseconds);
+            _lastFrame = t;
+        }
         Win32.GetCursorPos(out var p);
         double k = _dpiScale * UiScale.Current;
         _view.Select(_view.HitIndex((p.X - _center.X) / k, (p.Y - _center.Y) / k));
@@ -177,6 +186,13 @@ internal sealed class RadialMenuWindow : Window
         IsOpen = false;
         _closing = true;
         CompositionTarget.Rendering -= OnFrame;
+        if (Log.Tracing && _frames.Count > 0)
+        {
+            _frames.Sort();
+            Log.Trace($"меню: кадров {_frames.Count}, медиана {_frames[_frames.Count / 2]:0.0} мс, 99% {_frames[(int)(_frames.Count * 0.99)]:0.0} мс, худший {_frames[^1]:0.0} мс");
+        }
+        _frames.Clear();
+        _lastFrame = TimeSpan.Zero;
         if (_restoreCursor is { } rc) Win32.SetCursorPos(rc.X, rc.Y);
         _restoreCursor = null;
         _view.PlayClose(() => { if (!IsOpen) Hide(); });

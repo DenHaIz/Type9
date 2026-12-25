@@ -463,6 +463,8 @@ internal sealed class InputEngine : IDisposable
 
         _autoSpace = _autoComma = false;
         lock (_sync) Queue(_tracker.Feed(c));
+        _typedFg = Win32.GetForegroundWindow();
+        Volatile.Write(ref _typedAt, c is '\n' or '\t' ? NotTyping : Environment.TickCount64);
         FlushLearning(false);
         Changed();
         return false;
@@ -604,6 +606,8 @@ internal sealed class InputEngine : IDisposable
             }
             return true;
         }
+        // Прокрутили страницу — строка ушла из-под плашки; вернётся со следующей буквой
+        if ((msg is Win32.WM_MOUSEWHEEL or Win32.WM_MOUSEHWHEEL) && _snap is not null) ClearSuggestionsAndHide();
         if (msg == Win32.WM_LBUTTONUP && _swallowLUp) { _swallowLUp = false; return true; }
         if (msg == Win32.WM_RBUTTONUP && _swallowRUp) { _swallowRUp = false; return true; }
 
@@ -618,9 +622,28 @@ internal sealed class InputEngine : IDisposable
 
     // ------------------------------------------------------------------ фокус
 
+    /// <summary>Фокус перешёл в другое поле или окно (поток хуков — только быстрые действия).</summary>
+    public Action? FocusMoved { get; set; }
+
+    private const long NotTyping = -1_000_000_000_000;
+    private IntPtr _typedFg;         // окно, в которое ушла последняя буква
+    private long _typedAt = NotTyping; // когда в поле ушла последняя буква; клик, Tab, Enter и сочетания обнуляют
+
+    internal static bool IsSpuriousFocus(uint evt, bool sameWindow, long sinceTyped) =>
+        evt == Win32.EVENT_OBJECT_FOCUS && sameWindow && sinceTyped is >= 0 and < 400;
+
     private void OnWinEvent(uint evt, IntPtr hwnd)
     {
-        ResetTracking();
+        // Браузеры шлют «фокус» и без смены поля: при включении доступности, при каждой смене подсказки в поиске на сайте.
+        // Посреди набора в том же окне это не повод забывать начатое слово; на «пароль» поле всё равно перепроверяем
+        var fgNow = Win32.GetForegroundWindow();
+        bool midWord = IsSpuriousFocus(evt, fgNow == _typedFg, Environment.TickCount64 - Volatile.Read(ref _typedAt));
+        if (Log.Tracing) Log.Trace($"фокус {evt:X} [{Win32.GetClassName(hwnd)}] посреди слова={midWord}");
+        if (!midWord)
+        {
+            FocusMoved?.Invoke();
+            ResetTracking();
+        }
         _fieldVerified = false; // новое поле: пока UI Automation не подтвердит, что это не пароль, ничего не учим
         EvaluateSuppression();
         Post(_sink.OnFocusChanged);
@@ -640,9 +663,7 @@ internal sealed class InputEngine : IDisposable
             var gti = new Win32.GUITHREADINFO { cbSize = System.Runtime.InteropServices.Marshal.SizeOf<Win32.GUITHREADINFO>() };
             if (Win32.GetGUIThreadInfo(tid, ref gti) && gti.hwndFocus != IntPtr.Zero)
             {
-                long style = Win32.GetWindowLongPtr(gti.hwndFocus, Win32.GWL_STYLE).ToInt64();
-                password = (style & Win32.ES_PASSWORD) != 0 &&
-                           Win32.GetClassName(gti.hwndFocus).Contains("edit", StringComparison.OrdinalIgnoreCase);
+                password = Win32.IsPasswordEdit(gti.hwndFocus);
             }
 
             bool fullscreen = opt.HideInFullscreen && IsFullscreen(fg);
@@ -720,6 +741,7 @@ internal sealed class InputEngine : IDisposable
     /// <param name="commit">true — набранное окончательно (ушли из поля/строки); false — правка, отложенное выбрасываем.</param>
     private void ResetTracking(bool commit = true)
     {
+        Volatile.Write(ref _typedAt, NotTyping);
         // Последнее слово перед кликом по «Отправить» / сменой поля разделителем не завершено — завершаем сами
         if (commit && _opt.LearnEnabled)
             lock (_sync)

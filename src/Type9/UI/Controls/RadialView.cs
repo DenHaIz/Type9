@@ -264,9 +264,7 @@ public sealed class RadialView : Grid
 
         var num = new TextBlock { Text = (i + 1).ToString(), Foreground = numberBrush, FontSize = 11.5 * (1 + (_textBoost - 1) / 2), FontWeight = FontWeights.SemiBold, IsHitTestVisible = false };
         num.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        // Номер — в «переднем» углу сектора у внешнего края, чтобы не пересекаться с подписью
-        double numAngle = n == 1 ? 0 : mid - span / 2 + Math.Min(span / 2 - 4, 9);
-        var np = RadialGeometry.At(C, ROut - 14, numAngle);
+        var np = RadialGeometry.NumberPos(C, rLabel, ROut - 14, i, n);
         Canvas.SetLeft(num, np.X - num.DesiredSize.Width / 2);
         Canvas.SetTop(num, np.Y - num.DesiredSize.Height / 2);
         labels.Children.Add(num);

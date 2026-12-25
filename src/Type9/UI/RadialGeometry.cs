@@ -53,4 +53,18 @@ public static class RadialGeometry
         double span = 360.0 / count;
         return (int)Math.Floor((deg + span / 2) / span) % count;
     }
+
+    /// <summary>
+    /// Место номера: угол сектора у внешнего края — «передний», а если там номер вровень с подписью
+    /// (секторы 4 и 8 из восьми), то «задний». Так номер не налезает на длинную подпись.
+    /// </summary>
+    public static Point NumberPos(Point c, double rLabel, double rNumber, int i, int n)
+    {
+        if (n == 1) return At(c, rNumber, 0);
+        double mid = SectorCenter(i, n), half = 180.0 / n, inset = Math.Min(half - 4, 9);
+        double labelY = At(c, rLabel, mid).Y;
+        var lead = At(c, rNumber, mid - half + inset);
+        var trail = At(c, rNumber, mid + half - inset);
+        return Math.Abs(trail.Y - labelY) > Math.Abs(lead.Y - labelY) + 1 ? trail : lead;
+    }
 }

@@ -7,7 +7,7 @@
 <img src="docs/screenshots/suggestions-dark.png" width="250" alt="Type9">
 </p>
 
-<p align="center"><a href="https://github.com/DenHaIz/Type9/releases/latest"><b>Скачать / Download Type9.exe</b></a> · v0.4.0 · Windows 10/11 x64</p>
+<p align="center"><a href="https://github.com/DenHaIz/Type9/releases/latest"><b>Скачать / Download Type9.exe</b></a> · v0.5.0 · Windows 10/11 x64</p>
 
 ## Русский
 

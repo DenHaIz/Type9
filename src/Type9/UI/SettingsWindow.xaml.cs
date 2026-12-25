@@ -73,6 +73,9 @@ internal partial class SettingsWindow : Window
         _logoTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(70), DispatcherPriority.Render, (_, _) => LogoTick(), Dispatcher);
         _logoTimer.Stop();
 
+        // Размер раздела задаёт окно, а не содержимое — подстройка колонок не может зациклить раскладку
+        SecPhrases.SizeChanged += (_, e) => FitPhrases(e.NewSize);
+
         Loaded += (_, _) =>
         {
             RootGrid.Opacity = 0;
@@ -111,6 +114,26 @@ internal partial class SettingsWindow : Window
     {
         ApplyScale(animate: true);
         FitToScreen(center: false);
+    }
+
+    /// <summary>
+    /// «Круговое меню» на небольшом экране или при крупном масштабе: левая колонка у́же, превью меньше,
+    /// а когда не помещается читаемым — скрыто, чтобы список групп и редактор оставались целыми.
+    /// </summary>
+    internal static (double Left, double Preview) PhraseLayout(double width, double height)
+    {
+        double left = Math.Clamp(Math.Floor(width * 0.45), 200, 300);
+        double preview = Math.Min(Math.Min(264, left - 36), Math.Floor(height - 345));
+        return (left, preview >= 190 ? preview : 0);
+    }
+
+    private void FitPhrases(Size size)
+    {
+        var (left, preview) = PhraseLayout(size.Width, size.Height);
+        PhraseLeft.Width = new GridLength(left);
+        PreviewGap.Height = new GridLength(preview > 0 ? 12 : 0);
+        PreviewCard.Visibility = preview > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (preview > 0) PreviewBox.Width = PreviewBox.Height = preview;
     }
 
     /// <summary>Размер окна — от базового с учётом масштаба, но не больше 92% рабочей области экрана.</summary>

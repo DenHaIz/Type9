@@ -32,7 +32,7 @@
 
         <Style x:Key="Swatch" TargetType="RadioButton">
             <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Margin" Value="0,0,6,0" />
+            <Setter Property="Margin" Value="6,0,0,0" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Template">
                 <Setter.Value>
@@ -225,7 +225,7 @@
                                             <TextBlock Style="{StaticResource RowTitle}" Text="{DynamicResource S.G.Accent}" />
                                             <TextBlock x:Name="AccentName" Style="{StaticResource T.Muted}" />
                                         </StackPanel>
-                                        <WrapPanel x:Name="AccentPanel" Grid.Column="1" VerticalAlignment="Center" MaxWidth="260" />
+                                        <StackPanel x:Name="AccentPanel" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" />
                                     </Grid>
                                 </StackPanel>
                             </Border>
@@ -510,15 +510,15 @@
                     <!-- ============ КРУГОВОЕ МЕНЮ ============ -->
                     <Grid x:Name="SecPhrases" Tag="phrases" Visibility="Collapsed" Margin="32,8,28,24">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="300" />
+                            <ColumnDefinition x:Name="PhraseLeft" Width="300" />
                             <ColumnDefinition Width="16" />
-                            <ColumnDefinition Width="*" MinWidth="320" />
+                            <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
 
                         <Grid>
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="*" />
-                                <RowDefinition Height="12" />
+                                <RowDefinition x:Name="PreviewGap" Height="12" />
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
                             <Border Style="{StaticResource Card}" Margin="0">
@@ -551,12 +551,12 @@
                                     </ListBox>
                                 </DockPanel>
                             </Border>
-                            <Border Grid.Row="2" Style="{StaticResource Card}" Margin="0" Padding="8">
+                            <Border x:Name="PreviewCard" Grid.Row="2" Style="{StaticResource Card}" Margin="0" Padding="8">
                                 <DockPanel>
                                     <TextBlock DockPanel.Dock="Top" Style="{StaticResource T.Muted}" Text="{DynamicResource S.P.Preview}" HorizontalAlignment="Center" Margin="0,2,0,4" />
                                     <!-- Превью фиксированного размера (без «резиновой» раскладки) и без округления внутри масштаба;
                                          подписи крупнее, чтобы оставались читаемыми -->
-                                    <Viewbox Width="264" Height="264" Stretch="Uniform" UseLayoutRounding="False" HorizontalAlignment="Center">
+                                    <Viewbox x:Name="PreviewBox" Width="264" Height="264" Stretch="Uniform" UseLayoutRounding="False" HorizontalAlignment="Center">
                                         <c:RadialView x:Name="Preview" InteractiveHover="True" Lightweight="True" TextBoost="1.2" Margin="4" />
                                     </Viewbox>
                                 </DockPanel>
@@ -700,7 +700,7 @@
 
                     <!-- ============ ИСКЛЮЧЕНИЯ ============ -->
                     <Grid x:Name="SecExcl" Tag="excl" Visibility="Collapsed" Margin="32,8,28,24">
-                        <Border Style="{StaticResource Card}" Margin="0" MaxWidth="660" HorizontalAlignment="Left">
+                        <Border Style="{StaticResource Card}" Margin="0" MaxWidth="860" HorizontalAlignment="Stretch">
                             <DockPanel>
                                 <StackPanel DockPanel.Dock="Top" Margin="0,0,0,12">
                                     <TextBlock Style="{StaticResource T.H2}" Text="{DynamicResource S.E.Title}" />

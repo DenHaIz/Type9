@@ -120,6 +120,13 @@ internal static class Storage
 }
 internal static class Log
 {
+    /// <summary>
+    /// Подробный журнал положения плашки (TYPE9_TRACE=1) — для разбора жалоб «встала не там». Набранного текста в нём нет.
+    /// </summary>
+    public static readonly bool Tracing = Environment.GetEnvironmentVariable("TYPE9_TRACE") == "1";
+
+    public static void Trace(string message) { if (Tracing) Info($"{Environment.TickCount64 % 1_000_000} {message}"); }
+
     private static readonly object Sync = new();
 
     public static void Info(string message) => Write("INFO", message, null);

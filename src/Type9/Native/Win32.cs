@@ -21,6 +21,7 @@ internal static class Win32
     public const int WM_MBUTTONDOWN = 0x0207;
     public const int WM_MBUTTONUP = 0x0208;
     public const int WM_MOUSEWHEEL = 0x020A;
+    public const int WM_MOUSEHWHEEL = 0x020E;
     public const int WM_XBUTTONDOWN = 0x020B;
     public const int WM_XBUTTONUP = 0x020C;
 
@@ -200,22 +201,55 @@ internal static class Win32
     [DllImport("user32.dll")]
     public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr dpiContext);
 
-    [DllImport("user32.dll")]
-    public static extern bool LogicalToPhysicalPointForPerMonitorDPI(IntPtr hwnd, ref POINT lpPoint);
-
     /// <summary>
-    /// Точка в клиентских координатах чужого окна → физические пиксели экрана. Окна без поддержки DPI
-    /// (или с «системным» DPI) живут в виртуальных координатах: переводим в их контексте и масштабируем.
+    /// Прямоугольник в клиентских координатах чужого окна → физические пиксели экрана. Окна без поддержки DPI
+    /// (или с «системным» DPI) живут в виртуальных координатах. LogicalToPhysicalPointForPerMonitorDPI их не пересчитывает
+    /// (проверено на Windows 11 при 150%), поэтому масштаб берём сами: размер окна в его координатах и в наших.
     /// </summary>
-    public static POINT ClientToPhysical(IntPtr hwnd, POINT pt)
+    public static RECT ClientToPhysical(IntPtr hwnd, RECT rc)
     {
+        var tl = new POINT(rc.Left, rc.Top);
+        var br = new POINT(rc.Right, rc.Bottom);
+        var root = GetAncestor(hwnd, GA_ROOT);
+        RECT own = default;
         var ctx = GetWindowDpiAwarenessContext(hwnd);
         var old = ctx != IntPtr.Zero ? SetThreadDpiAwarenessContext(ctx) : IntPtr.Zero;
-        try { ClientToScreen(hwnd, ref pt); }
+        try
+        {
+            ClientToScreen(hwnd, ref tl);
+            ClientToScreen(hwnd, ref br);
+            GetWindowRect(root, out own);
+        }
         finally { if (old != IntPtr.Zero) SetThreadDpiAwarenessContext(old); }
-        LogicalToPhysicalPointForPerMonitorDPI(hwnd, ref pt);
-        return pt;
+        GetWindowRect(root, out var real);
+        var a = MapPoint(tl, own, real);
+        var b = MapPoint(br, own, real);
+        return new RECT { Left = a.X, Top = a.Y, Right = Math.Max(b.X, a.X + 1), Bottom = Math.Max(b.Y, a.Y + 1) };
     }
+
+    /// <summary>Точка из системы координат, где окно занимает <paramref name="from"/>, в ту, где оно занимает <paramref name="to"/>.</summary>
+    internal static POINT MapPoint(POINT p, RECT from, RECT to)
+    {
+        if (from.Width <= 0 || from.Height <= 0) return p;
+        double kx = (double)to.Width / from.Width, ky = (double)to.Height / from.Height;
+        // Размеры совпадают с точностью до округления — окно уже в физических пикселях
+        if (Math.Abs(kx - 1) < 0.02 && Math.Abs(ky - 1) < 0.02) return new POINT(p.X - from.Left + to.Left, p.Y - from.Top + to.Top);
+        return new POINT(to.Left + (int)Math.Round((p.X - from.Left) * kx), to.Top + (int)Math.Round((p.Y - from.Top) * ky));
+    }
+
+    public const uint OBJID_CARET = 0xFFFFFFF8;
+
+    [DllImport("oleacc.dll")]
+    public static extern int AccessibleObjectFromWindow(IntPtr hwnd, uint id, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object? obj);
+
+    [DllImport("user32.dll")]
+    public static extern bool IsHungAppWindow(IntPtr hwnd);
+
+    /// <summary>Обычное поле Win32 (Edit, RichEdit, их обёртки в WinForms/Delphi).</summary>
+    public static bool IsEditClass(IntPtr hwnd) => GetClassName(hwnd).Contains("edit", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsPasswordEdit(IntPtr hwnd) =>
+        (GetWindowLongPtr(hwnd, GWL_STYLE).ToInt64() & ES_PASSWORD) != 0 && IsEditClass(hwnd);
 
     [DllImport("user32.dll")]
     public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);

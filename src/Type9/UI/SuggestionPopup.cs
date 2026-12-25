@@ -191,59 +191,89 @@ internal sealed class SuggestionPopup : Window
         i != _selected ? $"Tab+{i + 1}" : _current[i].Kind == SuggestionKind.Abbreviation ? "Tab ⇢" : "Tab";
 
     /// <summary>Показывает плашку под (или над) кареткой. Координаты — физические пиксели экрана.</summary>
-    public void ShowAt(CaretInfo caret, bool fixedCorner)
+    /// <param name="sameWord">Продолжается набор того же слова: плашка стоит на месте, а не едет за каждой буквой.</param>
+    public void ShowAt(CaretInfo caret, bool fixedCorner, bool sameWord = false)
     {
-        if (!_visible)
+        bool appearing = !_visible;
+        _caretInfo = caret;
+        _fixedCorner = fixedCorner;
+        if (appearing)
         {
+            _placer.Reset();
+            if (_hwnd == IntPtr.Zero) new WindowInteropHelper(this).EnsureHandle();
+            // Сначала место, потом показ: иначе плашка на кадр мелькает там, где была в прошлый раз
+            if (!IsVisible) Reposition(false);
             Show();
             _visible = true;
+        }
+        UpdateLayout();
+        Reposition(sameWord && !appearing);
+        if (appearing)
+        {
             _root.Animate(OpacityProperty, 1, Motion.Normal, Motion.EaseOut);
             _rootShift.Animate(TranslateTransform.YProperty, 0, Motion.Normal, Motion.EaseOutStrong, -6);
         }
-        else if (_root.Opacity < 1)
-        {
-            _root.Animate(OpacityProperty, 1, Motion.Fast, Motion.EaseOut);
-        }
-
-        UpdateLayout();
-        if (_hwnd == IntPtr.Zero) return;
-        // Текстура тени — в разрешении экрана с учётом масштаба интерфейса (иначе на 125–150% она размыта)
-        _shadowCache.RenderAtScale = VisualTreeHelper.GetDpi(this).DpiScaleX;
-        double scale = UiScale.DeviceScale(this);
-        int w = (int)Math.Ceiling(ActualWidth * scale), h = (int)Math.Ceiling(ActualHeight * scale);
-        int m = (int)(ShadowMargin * UiScale.Current * scale);
-
-        var anchorX = caret.Rect.Left;
-        var anchorY = caret.Rect.Bottom;
-        var mi = Win32.GetMonitorInfoAt(anchorX, anchorY);
-        var work = mi.rcWork;
-
-        int x, y;
-        if (fixedCorner)
-        {
-            x = work.Right - w + m - (int)(16 * scale);
-            y = work.Bottom - h + m - (int)(16 * scale);
-        }
-        else
-        {
-            x = anchorX - m - (int)(10 * scale);
-            y = anchorY - m + (int)(6 * scale);
-            if (y + h - m > work.Bottom) y = caret.Rect.Top - h + m - (int)(6 * scale); // не помещается снизу — над кареткой
-            x = Math.Clamp(x, work.Left - m, Math.Max(work.Left - m, work.Right - w + m));
-            y = Math.Max(y, work.Top - m);
-        }
-        Win32.SetWindowPos(_hwnd, Win32.HWND_TOPMOST, x, y, 0, 0, Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
+        else if (_root.Opacity < 1) _root.Animate(OpacityProperty, 1, Motion.Fast, Motion.EaseOut);
     }
 
-    public Win32.RECT ScreenRect
+    /// <summary>Каретка сдвинулась без набора (прокрутка, перенос строки, окно подвинули) — плашка идёт за ней.</summary>
+    public void Follow(CaretInfo caret)
     {
-        get
-        {
-            if (!_visible || _hwnd == IntPtr.Zero) return default;
-            Win32.GetWindowRect(_hwnd, out var r);
-            return r;
-        }
+        if (!_visible || _fixedCorner || caret.Rect.Equals(_caretInfo.Rect)) return;
+        _caretInfo = caret;
+        Reposition(true);
     }
+
+    private readonly PopupPlacer _placer = new();
+    private CaretInfo _caretInfo;
+    private bool _fixedCorner, _placing;
+
+    private void Reposition(bool sameWord)
+    {
+        if (_hwnd == IntPtr.Zero || _placing) return;
+        _placing = true;
+        try
+        {
+            var caret = _caretInfo.Rect;
+            var (work, scale) = Win32.MonitorAt(caret.Left, (caret.Top + caret.Bottom) / 2);
+            // Плашка переезжает на монитор с другим масштабом: сначала ставим её туда, WPF пересчитает размер,
+            // и только потом считаем место — иначе она оказывается сдвинутой или закрывает строку
+            if (IsVisible && Math.Abs(UiScale.DeviceScale(this) - scale) > 0.01)
+            {
+                Win32.SetWindowPos(_hwnd, Win32.HWND_TOPMOST, caret.Left, caret.Bottom, 0, 0, Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
+                UpdateLayout();
+            }
+            // Текстура тени — в разрешении экрана с учётом масштаба интерфейса (иначе на 125–150% она размыта)
+            double cache = VisualTreeHelper.GetDpi(this).DpiScaleX;
+            if (Math.Abs(_shadowCache.RenderAtScale - cache) > 0.001) _shadowCache.RenderAtScale = cache;
+
+            int w = (int)Math.Ceiling(ActualWidth * scale), h = (int)Math.Ceiling(ActualHeight * scale);
+            int m = (int)Math.Round(ShadowMargin * UiScale.Current * scale);
+            int vw = Math.Max(1, w - 2 * m), vh = Math.Max(1, h - 2 * m);
+            Win32.POINT p;
+            if (_fixedCorner)
+            {
+                int edge = (int)(16 * scale);
+                p = new Win32.POINT(work.Right - vw - edge, work.Bottom - vh - edge);
+            }
+            else p = _placer.Place(caret, vw, vh, work, scale, sameWord);
+            _shell = new Win32.RECT { Left = p.X, Top = p.Y, Right = p.X + vw, Bottom = p.Y + vh };
+            Win32.SetWindowPos(_hwnd, Win32.HWND_TOPMOST, p.X - m, p.Y - m, 0, 0, Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
+        }
+        finally { _placing = false; }
+    }
+
+    protected override void OnRenderSizeChanged(SizeChangedInfo info)
+    {
+        base.OnRenderSizeChanged(info);
+        // Размер мог поменяться позже показа (масштаб экрана, шрифты): над кареткой это сдвинуло бы нижний край на строку
+        if (_visible) Reposition(true);
+    }
+
+    private Win32.RECT _shell;
+
+    /// <summary>Видимая часть плашки на экране (без прозрачного поля под тень: клики там — не наши).</summary>
+    public Win32.RECT ScreenRect => _visible ? _shell : default;
 
     public void HideAnimated()
     {

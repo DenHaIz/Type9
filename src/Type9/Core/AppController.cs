@@ -46,6 +46,7 @@ internal sealed class AppController : IInputSink, IDisposable
         _caret = new CaretLocator(ui);
         Engine = new InputEngine(ui, this, EngineOptions.From(settings));
         Engine.Clicked = _caret.NoteClick;
+        Engine.FocusMoved = _caret.NoteFocus;
         _popup.CapsLockCycles = settings.CapsLockCycles;
 
         _dictSaveTimer = new DispatcherTimer(TimeSpan.FromSeconds(30), DispatcherPriority.Background, (_, _) => SaveDictionary(false), ui);
@@ -285,37 +286,120 @@ internal sealed class AppController : IInputSink, IDisposable
             HideSuggestions();
             return;
         }
+        if (Log.Tracing) Log.Trace($"подсказки v{version}: {items.Count}, букв {ctx.Word.Length}");
 
         // Новые варианты показываем вместе с новой позицией: иначе плашка успевала вырасти на старом месте
         // (над кареткой — вниз, на набираемую строку), пока определялась каретка
-        _caret.Request(version, (v, info) =>
+        // Слово то же, если оно только удлинилось или укоротилось: тогда плашка стоит на месте
+        ShowAtCaret(version, ctx.Word, items, selected, attempt: 0);
+    }
+
+    private void ShowAtCaret(int version, string word, IReadOnlyList<Suggestion> items, int selected, int attempt)
+    {
+        _caret.Request(version, async (v, info) =>
         {
-            if (info.IsPassword)
+            if (!AcceptField(info))
             {
-                Engine.MarkPasswordField();
-                HideSuggestions();
+                // Firefox на первый запрос доступности отвечает «это документ, каретки нет», а через мгновение каретка
+                // уже есть. Поэтому «не поле ввода» перепроверяем, если за это время ничего не набрали. Подсказки до
+                // подтверждения выключены: Tab на кнопке или в списке должен работать как обычно
+                if (info.IsPassword || attempt >= 2) return;
+                await Task.Delay(attempt == 0 ? 120 : 300);
+                if (v == Engine.Version && !_paused && !_radial.IsOpen) ShowAtCaret(v, word, items, selected, attempt + 1);
                 return;
             }
-            Engine.MarkFieldVerified();
-            if (v != Engine.Version) return;
+            if (v != Engine.Version || _paused || _radial.IsOpen) return;
+            if (attempt > 0 && !Engine.SetSuggestions(v, items, out selected)) return;
+            bool sameWord = _popup.IsShown && word.Length > 0 && _popupWord.Length > 0
+                && (word.StartsWith(_popupWord, StringComparison.Ordinal) || _popupWord.StartsWith(word, StringComparison.Ordinal));
+            _popupWord = word;
             _popup.SetItems(items, Engine.SelectedIndex(v) ?? selected);
-            _popup.ShowAt(info, Settings.Placement == PopupPlacement.Fixed);
+            _popup.ShowAt(info, Settings.Placement == PopupPlacement.Fixed, sameWord);
             Engine.PopupRect = _popup.ScreenRect;
+            _caretKnown = info.Precise;
+            _shownCaret = info.Rect;
+            _shownWindow = WindowRect();
+            StartFollowing();
         });
     }
 
-    public void OnSelectionChanged(int selected) => _popup.Select(selected);
+    private string _popupWord = "";
 
-    /// <summary>Новое поле ввода: проверяем его на «пароль» (UI Automation) до того, как что-то запоминать.</summary>
-    public void OnFocusChanged() => _caret.Request(-2, (_, info) =>
+    /// <summary>Поле с кареткой: пароль и «не поле ввода» прячут подсказки. false — подсказывать здесь нельзя.</summary>
+    private bool AcceptField(CaretInfo info)
     {
         if (info.IsPassword)
         {
             Engine.MarkPasswordField();
             HideSuggestions();
+            return false;
         }
-        else Engine.MarkFieldVerified();
-    });
+        if (info.Checked) Engine.MarkFieldVerified();
+        if (!info.NoField) return true;
+        HideSuggestions();
+        return false;
+    }
+
+    // ------------------------------------------------------------------ плашка следует за кареткой
+
+    private DispatcherTimer? _followTimer;
+    private int _followStep, _caretLost;
+
+    /// <summary>
+    /// Каретку спрашиваем ещё раз после показа: в момент нажатия программа букву ещё не вставила, и строка могла
+    /// перенестись. Дальше — изредка, пока плашка видна: текст могли прокрутить, окно — подвинуть.
+    /// </summary>
+    private void StartFollowing()
+    {
+        if (Settings.Placement == PopupPlacement.Fixed) return;
+        _followTimer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(40), DispatcherPriority.Input, (_, _) => FollowTick(), _ui);
+        _followStep = _caretLost = 0;
+        _followTimer.Stop();
+        _followTimer.Interval = TimeSpan.FromMilliseconds(40);
+        _followTimer.Start();
+    }
+
+    private void FollowTick()
+    {
+        if (!_popup.IsShown) { _followTimer!.Stop(); return; }
+        _followStep++;
+        int ms = _followStep switch { 1 => 60, 2 => 120, < 80 => 250, _ => 1000 };
+        if (_followTimer!.Interval.TotalMilliseconds != ms) _followTimer.Interval = TimeSpan.FromMilliseconds(ms);
+
+        int version = Engine.Version;
+        _caret.Request(CaretLocator.FollowVersion, (_, info) =>
+        {
+            if (!_popup.IsShown || version != Engine.Version || !AcceptField(info)) return;
+            if (info.Precise)
+            {
+                var window = WindowRect();
+                if (_caretKnown && PopupPlacer.IsGlitch(_shownCaret, info.Rect, !window.Equals(_shownWindow)))
+                {
+                    if (++_caretLost >= 5) HideSuggestions(); // держится — значит, плашка уже не у строки
+                    return;
+                }
+                _shownCaret = info.Rect;
+                _shownWindow = window;
+                _caretLost = 0;
+                _popup.Follow(info);
+                Engine.PopupRect = _popup.ScreenRect;
+                _caretKnown = true;
+            }
+            // Каретка была видна и пропала (прокрутили за край, поле закрылось) — плашка больше ни к чему не относится
+            else if (_caretKnown && ++_caretLost >= 3) HideSuggestions();
+        });
+    }
+
+    private bool _caretKnown;
+    private Native.Win32.RECT _shownCaret, _shownWindow;
+
+    private static Native.Win32.RECT WindowRect() =>
+        Native.Win32.GetWindowRect(Native.Win32.GetForegroundWindow(), out var r) ? r : default;
+
+    public void OnSelectionChanged(int selected) => _popup.Select(selected);
+
+    /// <summary>Новое поле ввода: проверяем его на «пароль» (UI Automation) до того, как что-то запоминать.</summary>
+    public void OnFocusChanged() => _caret.Request(-2, (_, info) => AcceptField(info));
 
     public void OnHideSuggestions() => HideSuggestions();
 
@@ -323,6 +407,9 @@ internal sealed class AppController : IInputSink, IDisposable
     {
         Engine.ClearSuggestions();
         Engine.PopupRect = default;
+        _popupWord = "";
+        _caretKnown = false;
+        _followTimer?.Stop();
         _popup.HideAnimated();
     }
 
@@ -361,7 +448,7 @@ internal sealed class AppController : IInputSink, IDisposable
         // Ждём позицию каретки (чтобы не закрыть строку с текстом), но не дольше 90 мс
         _caret.Request(-1, (_, info) =>
         {
-            if (!info.IsPassword) Engine.MarkFieldVerified();
+            if (!info.IsPassword && info.Checked) Engine.MarkFieldVerified();
             caret = info.Precise ? info.Rect : null;
             caretKnown = true;
             TryOpen(false);
